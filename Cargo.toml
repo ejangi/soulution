@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "soulution"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 description = "Offline-first structured problem solving desktop app powered by Rust, GPUI, and portable Markdown files"
 license = "MIT"
