@@ -1,0 +1,221 @@
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer bump type"
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build Debian Package & Publish Release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Determine release bump from PR labels
+        id: bump
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_BUMP: ${{ inputs.bump }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          event = os.environ["EVENT_NAME"]
+          out_path = os.environ["GITHUB_OUTPUT"]
+
+          if event == "workflow_dispatch":
+              bump = os.environ["DISPATCH_BUMP"]
+              skip = "false"
+          else:
+              labels = {lbl.lower() for lbl in json.loads(os.environ.get("PR_LABELS_JSON") or "[]")}
+              if "skip-release" in labels or "no-release" in labels:
+                  bump = "none"
+                  skip = "true"
+              elif "major" in labels:
+                  bump = "major"
+                  skip = "false"
+              elif "minor" in labels:
+                  bump = "minor"
+                  skip = "false"
+              elif "patch" in labels:
+                  bump = "patch"
+                  skip = "false"
+              else:
+                  print("No major/minor/patch label on merged PR; defaulting to patch.")
+                  bump = "patch"
+                  skip = "false"
+
+          with open(out_path, "a") as f:
+              f.write(f"type={bump}\n")
+              f.write(f"skip={skip}\n")
+          print(f"Resolved bump={bump}, skip={skip}")
+          PY
+
+      - name: Checkout main branch
+        if: steps.bump.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Calculate next SemVer version
+        if: steps.bump.outputs.skip != 'true'
+        id: version
+        env:
+          BUMP_TYPE: ${{ steps.bump.outputs.type }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          def parse_ver(s):
+              m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", s.strip())
+              return tuple(int(x) for x in m.groups()) if m else None
+
+          # Read current version from Cargo.toml
+          cargo_text = open("Cargo.toml").read()
+          m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_text, re.M)
+          cargo_ver = parse_ver(m.group(1)) if m else (0, 0, 0)
+
+          # Find highest vX.Y.Z tag
+          tags_out = subprocess.check_output(
+              ["git", "tag", "--list", "v*.*.*", "--sort=-v:refname"],
+              text=True,
+          )
+          tag_vers = [parse_ver(line) for line in tags_out.splitlines()]
+          tag_vers = [v for v in tag_vers if v is not None]
+          latest_tag_ver = max(tag_vers) if tag_vers else (0, 0, 0)
+
+          base = max(cargo_ver, latest_tag_ver)
+          maj, minor, patch = base
+          bump = os.environ["BUMP_TYPE"]
+
+          if bump == "major":
+              next_ver = (maj + 1, 0, 0)
+          elif bump == "minor":
+              next_ver = (maj, minor + 1, 0)
+          else:
+              next_ver = (maj, minor, patch + 1)
+
+          ver_str = f"{next_ver[0]}.{next_ver[1]}.{next_ver[2]}"
+          tag_str = f"v{ver_str}"
+          print(f"Base version: {base} -> Next version: {ver_str} (tag {tag_str})")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version={ver_str}\n")
+              f.write(f"tag={tag_str}\n")
+          PY
+
+      - name: Install GPUI Linux build prerequisites
+        if: steps.bump.outputs.skip != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libvulkan-dev \
+            desktop-file-utils \
+            dpkg-dev
+
+      - name: Install Rust toolchain
+        if: steps.bump.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo dependencies
+        if: steps.bump.outputs.skip != 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Bump workspace Cargo manifests
+        if: steps.bump.outputs.skip != 'true'
+        env:
+          NEW_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          ver = os.environ["NEW_VERSION"]
+          for path in ("Cargo.toml", "crates/soulution-core/Cargo.toml"):
+              text = open(path).read()
+              updated = re.sub(
+                  r'^version\s*=\s*"[^"]+"',
+                  f'version = "{ver}"',
+                  text,
+                  count=1,
+                  flags=re.M,
+              )
+              with open(path, "w") as f:
+                  f.write(updated)
+          PY
+          cargo check --workspace --quiet
+
+      - name: Run core tests & Clippy
+        if: steps.bump.outputs.skip != 'true'
+        run: |
+          cargo test -p soulution-core
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release binary
+        if: steps.bump.outputs.skip != 'true'
+        run: cargo build --release
+
+      - name: Build and validate Debian package
+        if: steps.bump.outputs.skip != 'true'
+        run: |
+          ./scripts/build-deb.sh --version "${{ steps.version.outputs.version }}"
+          (cd dist && sha256sum *.deb > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Commit version bump and push release tag
+        if: steps.bump.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml crates/soulution-core/Cargo.toml Cargo.lock
+          git commit -m "chore(release): ${TAG} [skip ci]"
+          git tag -a "${TAG}" -m "Soulution ${TAG}"
+          git push origin main
+          git push origin "${TAG}"
+
+      - name: Publish GitHub Release
+        if: steps.bump.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "${TAG}" \
+            dist/soulution_${VERSION}_amd64.deb \
+            dist/SHA256SUMS.txt \
+            --title "Soulution ${TAG}" \
+            --generate-notes

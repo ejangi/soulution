@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Soulution
+GenericName=Structured Problem Solver
+Comment=Offline-first 6-step structured problem solving with portable Markdown storage
+Exec=/usr/bin/soulution
+Icon=soulution
+Terminal=false
+Categories=Utility;
+Keywords=problem;solving;markdown;notes;decision;
+StartupNotify=true
+StartupWMClass=soulution
