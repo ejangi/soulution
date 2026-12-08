@@ -64,7 +64,7 @@ fi
 
 install -m 0644 "$ROOT_DIR/packaging/linux/soulution.desktop" \
   "$PKG_ROOT/usr/share/applications/soulution.desktop"
-install -m 0644 "$ROOT_DIR/assets/logo.svg" \
+install -m 0644 "$ROOT_DIR/assets/app-icon.svg" \
   "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/soulution.svg"
 install -m 0644 "$ROOT_DIR/packaging/debian/copyright" \
   "$PKG_ROOT/usr/share/doc/soulution/copyright"
@@ -119,6 +119,30 @@ Description: Offline-first structured problem solving app
  (Define, List, Evaluate, Choose, Plan, Review) and saves each problem
  locally as a portable Markdown file with YAML frontmatter.
 EOF
+
+cat > "$PKG_ROOT/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+EOF
+chmod 0755 "$PKG_ROOT/DEBIAN/postinst"
+
+cat > "$PKG_ROOT/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+EOF
+chmod 0755 "$PKG_ROOT/DEBIAN/postrm"
 
 # Ensure standard Debian directory permissions (0755) regardless of host umask.
 find "$PKG_ROOT" -type d -exec chmod 0755 {} +
