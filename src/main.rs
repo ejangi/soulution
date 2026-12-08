@@ -59,6 +59,7 @@ fn main() {
                         appears_transparent: true,
                         ..Default::default()
                     }),
+                    app_id: Some("soulution".to_string()),
                     window_decorations: Some(WindowDecorations::Client),
                     focus: true,
                     ..Default::default()
