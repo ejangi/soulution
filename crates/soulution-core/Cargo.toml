@@ -1,0 +1,22 @@
+[package]
+name = "soulution-core"
+version = "2.0.0"
+edition = "2024"
+description = "Core domain model and portable Markdown storage engine for Soulution"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "6"
+pdf-writer = "0.15"
+pulldown-cmark = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+tempfile = "3"
+thiserror = "2"
+toml = "0.8"
+ulid = "1"
+
+[dev-dependencies]
+proptest = "1"
